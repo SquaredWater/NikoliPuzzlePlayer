@@ -1,6 +1,10 @@
 // 通用游戏页：play.html?game=<id>[&code=<题号>]
 // 负责工具栏、生成（Web Worker）、存档、计时、画布尺寸与指针/键盘事件分发；
-// 具体规则与绘制由 games/<id>/index.js 与 games/<id>/view.js 提供。
+// 具体规则与绘制由各游戏的 index.js、view.js 和 guide.js 提供。
+import { clock as formatTime, daily, playLink, recordCompletion } from './activity.js';
+import { boardViewport } from './viewport.js';
+import { drawGuide, setPaper } from './draw.js';
+import { recentGames, saveGame } from './archive.js';
 import { Session } from '../engine/session.js';
 import { actualDifficulty, DIFFICULTIES, DIFFICULTY_LABELS, EXPERT_CANDIDATES, generatePuzzle } from '../engine/generate.js';
 import { randomSeed } from '../engine/rng.js';
@@ -9,7 +13,6 @@ import { askConfirm, icon, initUi } from './ui.js';
 import { loadGame } from './load.js';
 
 const PAD = 4;
-const MIN_UNIT = 16;
 const MAX_UNIT = 56;
 // 横屏手机：盘面与按键左右并排（断点与 style.css 文末的响应式规则一致）
 const sideBySide = window.matchMedia('(orientation: landscape) and (max-height: 560px)');
@@ -38,10 +41,11 @@ const ctx = els.canvas.getContext('2d');
 const params = new URLSearchParams(location.search);
 const meta = getGame(params.get('game'));
 if (!meta) location.replace('index.html');
-const saveKey = meta && `nikoli.save.${meta.id}`;
 
 let rules = null;
 let view = null;
+let guide = null;
+let guidance = null;
 let session = null;
 let input = null;
 let generating = false;
@@ -94,30 +98,37 @@ function requestPuzzle(p) {
   });
 }
 
-let latestRequest = 0;
 async function startNew(p) {
-  const ticket = ++latestRequest;
+  if (!rules || generating) return;
+  const code = formatCode(meta.id, p);
+  if (session?.puzzle.code === code) {
+    syncSelectors();
+    els.code.value = code;
+    setMessage('已经在玩这道题了');
+    return;
+  }
+  if (load(code)) {
+    showRestored();
+    return;
+  }
   generating = true;
   setMessage(p.difficulty === 'expert' ? `正在生成 ${EXPERT_CANDIDATES} 道困难题，挑最难的一道…` : '正在生成题目…');
   updateUI();
   draw();
-  const t0 = performance.now();
   try {
     const puzzle = await requestPuzzle(p);
-    if (ticket !== latestRequest) return;
     puzzle.code = formatCode(meta.id, puzzle);
     setSession(new Session(rules, puzzle));
     const fallback = actualDifficulty(puzzle);
     if (fallback) {
       setMessage(`这道题在 ${p.width}×${p.height} 上推不出「${DIFFICULTY_LABELS[p.difficulty]}」级别的复杂度，实际接近${DIFFICULTY_LABELS[fallback]}，换个更大的尺寸会更难。`);
     } else {
-      setMessage(`已生成新题（${Math.round(performance.now() - t0)} ms）`);
+      setMessage(puzzle.code === daily().code ? '今日挑战 · 完成后计入连续天数' : '新题已就绪');
     }
   } catch (err) {
-    if (ticket !== latestRequest) return;
     setMessage(`生成失败：${err.message}`, 'error');
   } finally {
-    if (ticket === latestRequest) generating = false;
+    generating = false;
   }
   save();
   syncSelectors();
@@ -126,15 +137,21 @@ async function startNew(p) {
 }
 
 function setSession(s) {
+  $('share-link').hidden = true;
+  viewport.reset();
+  useMark = false;
+  renderModes();
   session = s;
+  lastTick = performance.now();
   lastSolved = s.solved;
   flash = null;
   input = view.createInput(inputApi);
 }
 
-async function confirmDiscard() {
+async function confirmSwitch() {
   if (!session || session.solved || session.moves === 0) return true;
-  return askConfirm({ title: '放弃当前题目？', text: '当前题目尚未完成，离开后进度仍会保存在本机。', ok: '放弃' });
+  if (save()) return true;
+  return askConfirm({ title: '进度未能保存', text: '换题后将丢失当前进度。仍要切换吗？', ok: '仍然切换' });
 }
 
 function newPuzzleFromSelectors() {
@@ -147,6 +164,7 @@ function newPuzzleFromSelectors() {
 // ---------------------------------------------------------------------------
 
 function renderDifficulty(value) {
+  const focused = els.difficulty.contains(document.activeElement);
   els.difficulty.replaceChildren(
     ...DIFFICULTIES.map((d) => {
       const btn = document.createElement('button');
@@ -161,7 +179,17 @@ function renderDifficulty(value) {
       return btn;
     }),
   );
+  if (focused) els.difficulty.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
 }
+
+els.difficulty.addEventListener('keydown', async (e) => {
+  const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!delta || generating) return;
+  e.preventDefault();
+  const i = DIFFICULTIES.indexOf(difficultyValue());
+  await selectDifficulty(DIFFICULTIES[(i + delta + DIFFICULTIES.length) % DIFFICULTIES.length]);
+  els.difficulty.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+});
 
 function difficultyValue() {
   return els.difficulty.querySelector('[aria-checked="true"]')?.dataset.value || 'medium';
@@ -169,9 +197,9 @@ function difficultyValue() {
 
 async function selectDifficulty(d) {
   const prev = difficultyValue();
-  if (d === prev) return;
+  if (generating || d === prev) return;
   renderDifficulty(d);
-  if (!(await confirmDiscard())) {
+  if (!(await confirmSwitch())) {
     renderDifficulty(prev);
     return;
   }
@@ -183,21 +211,16 @@ async function selectDifficulty(d) {
 // ---------------------------------------------------------------------------
 
 function save() {
-  if (!session) return;
-  try {
-    localStorage.setItem(
-      saveKey,
-      JSON.stringify({ puzzle: session.puzzle, session: session.toJSON(), solved: session.solved, savedAt: Date.now() }),
-    );
-  } catch {
-    // 存储不可用时静默忽略
-  }
+  if (!session) return true;
+  const ok = saveGame(session);
+  $('save-warning').hidden = ok;
+  return ok;
 }
 
-function load() {
+function load(code) {
+  const data = recentGames().find(({ puzzle }) => puzzle.game === meta.id && (!code || puzzle.code === code));
+  if (!data) return false;
   try {
-    const data = JSON.parse(localStorage.getItem(saveKey));
-    if (!data || !data.puzzle || data.puzzle.game !== meta.id) return false;
     setSession(new Session(rules, data.puzzle, data.session));
     return true;
   } catch {
@@ -205,9 +228,19 @@ function load() {
   }
 }
 
+function showRestored() {
+  els.code.value = session.puzzle.code;
+  syncSelectors();
+  setMessage(session.solved ? '本题已完成，可以换题。' : '已恢复上次的进度');
+  save();
+  updateUI();
+  layout();
+}
+
 function loadPrefs() {
   try {
     const prefs = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+    if (typeof prefs.darkPaper === 'boolean') $('opt-dark').checked = prefs.darkPaper;
     if (typeof prefs.showErrors === 'boolean') els.showErrors.checked = prefs.showErrors;
   } catch {
     // ignore
@@ -216,7 +249,7 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ showErrors: els.showErrors.checked }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ showErrors: els.showErrors.checked, darkPaper: $('opt-dark').checked }));
   } catch {
     // ignore
   }
@@ -227,7 +260,10 @@ function savePrefs() {
 // ---------------------------------------------------------------------------
 
 function layout() {
-  if (!session) return;
+  if (!session) {
+    draw();
+    return;
+  }
   const { cols, rows } = view.size(session.puzzle);
   const styles = getComputedStyle(els.wrap);
   const padX = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
@@ -243,15 +279,21 @@ function layout() {
     // 按键在盘面右侧：宽度要给右栏留位置，高度只受视口限制（盘面必须整个看得见）
     const gap = parseFloat(getComputedStyle(pane).columnGap) || 0;
     availW = pane.clientWidth - TOOLS_MIN_WIDTH - gap - padX - PAD * 2;
-    availH = window.innerHeight - top - padBottom - 8 - PAD * 2;
+    availH = document.documentElement.clientHeight - top - padBottom - 8 - PAD * 2;
   } else {
     availW = pane.clientWidth - padX - PAD * 2;
     // 盘面下方还有消息条、数字键盘和操作栏，把它们的高度从视口里预留出来
-    const below = pane.getBoundingClientRect().bottom - wrapRect.bottom + padBottom;
-    availH = Math.max(240, window.innerHeight - top - below - 16 - PAD * 2);
+    // 给多行推理和收起按钮留出空间，不在提示切换时缩放盘面。
+    const reserve = Math.max(0, (pane.clientWidth < 460 ? 52 : 44) - els.message.offsetHeight);
+    const below = pane.getBoundingClientRect().bottom - wrapRect.bottom + padBottom + reserve;
+    availH = Math.max(168, document.documentElement.clientHeight - top - below - 16 - PAD * 2);
   }
-  unit = Math.max(MIN_UNIT, Math.min(MAX_UNIT, Math.floor(Math.max(160, availW) / cols), Math.floor(availH / rows)));
-  const dpr = window.devicePixelRatio || 1;
+  // 默认总能看到整个盘面；小格子由缩放和移动模式辅助输入。
+  const fit = Math.max(2, Math.min(MAX_UNIT, Math.floor(availW / cols), Math.floor(availH / rows)));
+  unit = fit * viewport.zoom;
+  els.wrap.style.maxWidth = `min(100%, ${Math.max(100, availW) + padX + PAD * 2}px)`;
+  els.wrap.style.maxHeight = `${Math.max(100, availH) + padTop + padBottom + PAD * 2}px`;
+  const dpr = pixelRatio(cols, rows);
   const cssW = Math.ceil(cols * unit) + PAD * 2;
   const cssH = Math.ceil(rows * unit) + PAD * 2;
   els.canvas.style.width = `${cssW}px`;
@@ -261,13 +303,19 @@ function layout() {
   draw();
 }
 
+function pixelRatio(cols, rows) {
+  return Math.min(window.devicePixelRatio || 1, 4096 / (Math.max(cols, rows) * unit + PAD * 2 + 1));
+}
+
 function draw() {
-  const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, els.canvas.width, els.canvas.height);
   els.canvas.classList.toggle('busy', generating);
   els.wrap.classList.toggle('busy', generating);
   if (!session) return;
+  if (flash && performance.now() >= flash.until) flash = null;
+  const { cols, rows } = view.size(session.puzzle);
+  const dpr = pixelRatio(cols, rows);
   ctx.setTransform(dpr, 0, 0, dpr, PAD * dpr, PAD * dpr);
   ctx.save();
   view.draw(ctx, {
@@ -275,14 +323,15 @@ function draw() {
     state: session.state,
     unit,
     showErrors: els.showErrors.checked,
-    wrong: flash && performance.now() < flash.until ? flash.items : null,
+    wrong: flash?.items ?? null,
     ui: input.ui,
     solved: session.solved,
   });
   ctx.restore();
+  if (guidance?.stage === 3) drawGuide(ctx, guidance.step.target, unit);
   // 闪烁的标记消失后重画一次，清掉红色标记
   clearTimeout(flashTimer);
-  if (flash) flashTimer = setTimeout(draw, Math.max(0, flash.until - performance.now()) + 60);
+  if (flash) flashTimer = setTimeout(draw, Math.max(0, flash.until - performance.now()) + 16);
 }
 let flashTimer = 0;
 
@@ -290,14 +339,15 @@ let flashTimer = 0;
 // 界面状态
 // ---------------------------------------------------------------------------
 
-function formatTime(ms) {
-  const total = Math.floor(ms / 1000);
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-}
-
 function setMessage(text, kind = '') {
+  if (guidance && kind !== 'guide') {
+    guidance = null;
+    $('hint-label').textContent = '提示';
+    $('btn-hint').title = '先给思路，不直接填入';
+    draw();
+  }
   els.message.replaceChildren();
-  els.message.className = kind || 'empty';
+  els.message.className = text ? kind : 'empty';
   if (!text) return;
   els.message.append(icon(kind === 'success' ? 'checkAll' : kind === 'error' ? 'error' : 'info'), document.createTextNode(text));
 }
@@ -326,6 +376,7 @@ function updateStatus() {
   if (fallback) chips.splice(1, 0, statusChip(`实际约${DIFFICULTY_LABELS[fallback]}`, 'info'));
   const progress = session.progress();
   if (progress) chips.push(statusChip(progress));
+  if (p.code === daily().code) chips.push(statusChip('每日挑战'));
   if (session.revealed) chips.push(statusChip('已看答案', 'eye', 'warn'));
   els.status.replaceChildren(...chips);
 }
@@ -354,9 +405,11 @@ function renderPad() {
 
 function updateUI() {
   const busy = generating || !session;
+  for (const el of [els.size, $('btn-new'), $('btn-load')]) el.disabled = generating || !rules;
+  els.difficulty.setAttribute('aria-disabled', String(generating));
   els.undo.disabled = busy || !session.canUndo;
   els.redo.disabled = busy || !session.canRedo;
-  for (const id of ['btn-reset', 'btn-check', 'btn-hint', 'btn-reveal', 'btn-copy']) $(id).disabled = busy;
+  for (const id of ['btn-reset', 'btn-check', 'btn-hint', 'btn-reveal', 'btn-copy', 'btn-share']) $(id).disabled = busy;
   if (session && document.activeElement !== els.code) els.code.value = session.puzzle.code;
   updateStatus();
   renderPad();
@@ -375,6 +428,7 @@ function afterAction(message) {
   flash = null;
   if (message !== undefined) setMessage(message);
   if (session.solved && !lastSolved) {
+    recordCompletion(session);
     const extra = session.revealed
       ? '（已看答案）'
       : `用时 ${formatTime(session.elapsedMs)}，步数 ${session.moves}，提示 ${session.hintsUsed} 次`;
@@ -416,43 +470,45 @@ function boardPoint(e) {
   return { x: (e.clientX - rect.left - PAD) / unit, y: (e.clientY - rect.top - PAD) / unit };
 }
 
-function eventInfo(e) {
-  return { button: e.button, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey, pointerType: e.pointerType };
+const modes = {
+  slitherlink: ['画线', '标 ×'], masyu: ['画线', '标 ×'], akari: ['放灯', '打点'],
+  hitori: ['涂黑', '画圈'], nurikabe: ['涂黑', '打点'],
+};
+let useMark = false;
+function renderModes() {
+  const group = $('modes');
+  const labels = modes[meta.id];
+  if (!labels) return;
+  group.hidden = false;
+  if (!group.childElementCount) {
+    labels.forEach((label, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.onclick = () => { useMark = !!i; renderModes(); };
+      group.append(btn);
+    });
+  }
+  [...group.children].forEach((btn, i) => btn.setAttribute('aria-pressed', String(!!i === useMark)));
 }
 
-let pointerActive = false;
+function eventInfo(e) {
+  return { button: useMark ? 2 : e.button, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey, pointerType: e.pointerType };
+}
 
-els.canvas.addEventListener('pointerdown', (e) => {
-  if (!session || generating) return;
-  if (session.solved) {
-    setMessage('本题已完成，可以换题，或重置盘面后再玩。', 'success');
-    return;
-  }
-  if (e.button !== 0 && e.button !== 2) return;
-  e.preventDefault();
-  els.canvas.focus();
-  els.canvas.setPointerCapture(e.pointerId);
-  pointerActive = true;
-  input.down(boardPoint(e), eventInfo(e));
+const viewport = boardViewport(els.canvas, els.wrap, {
+  layout,
+  down(e) {
+    if (inputLocked()) {
+      if (session?.solved) setMessage('本题已完成，可以换题，或重置盘面后再玩。', 'success');
+      return;
+    }
+    input.down(boardPoint(e), eventInfo(e));
+  },
+  move(e) { if (!inputLocked()) input.move?.(boardPoint(e), eventInfo(e)); },
+  up(e) { if (!inputLocked()) input.up?.(boardPoint(e), eventInfo(e)); },
+  cancel() { input?.cancel?.(); },
 });
-
-els.canvas.addEventListener('pointermove', (e) => {
-  if (!pointerActive || inputLocked()) return;
-  input.move && input.move(boardPoint(e), eventInfo(e));
-});
-
-els.canvas.addEventListener('pointerup', (e) => {
-  if (!pointerActive) return;
-  pointerActive = false;
-  if (!inputLocked() && input.up) input.up(boardPoint(e), eventInfo(e));
-});
-
-els.canvas.addEventListener('pointercancel', () => {
-  pointerActive = false;
-  if (input && input.cancel) input.cancel();
-});
-
-els.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function doUndo() {
   if (session && !generating && session.undo()) afterAction('');
@@ -463,6 +519,7 @@ function doRedo() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && guidance && !$('app-dialog')?.open) closeGuide();
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (document.getElementById('app-dialog')?.open) return;
   const key = e.key.toLowerCase();
@@ -476,6 +533,7 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.target !== els.canvas && e.target !== document.body) return;
   if (inputLocked() || !input.key) return;
   if (input.key({ key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: false, fromPad: false })) {
     e.preventDefault();
@@ -487,11 +545,11 @@ els.undo.addEventListener('click', doUndo);
 els.redo.addEventListener('click', doRedo);
 
 $('btn-new').addEventListener('click', async () => {
-  if (await confirmDiscard()) newPuzzleFromSelectors();
+  if (await confirmSwitch()) newPuzzleFromSelectors();
 });
 
 els.size.addEventListener('change', async () => {
-  if (await confirmDiscard()) newPuzzleFromSelectors();
+  if (await confirmSwitch()) newPuzzleFromSelectors();
   else syncSelectors();
 });
 
@@ -507,18 +565,59 @@ $('btn-check').addEventListener('click', () => {
     flash = { items: wrong, until: performance.now() + 2500 };
     setMessage(`有 ${wrong.length} 处与答案不符（红色标出）`, 'error');
   } else {
-    setMessage(session.solved ? '已经完成了！' : '目前没有发现错误');
+    setMessage(session.solved ? '已经完成了！' : '目前没有发现错误（不检查辅助标记）');
   }
   draw();
 });
+
+function closeGuide() {
+  setMessage('');
+  els.canvas.focus({ preventScroll: true });
+}
+
+function showGuide() {
+  const { step, stage } = guidance;
+  const { target } = step;
+  const label = ['', '看理由', '看位置', step.rule === 'correction' ? '纠正' : '填一步'][stage];
+  const text = ['', step.focus, step.reason, `看橙框标出的位置：${target.label}。`][stage];
+  setMessage(`${stage}/4 · ${text}`, 'guide');
+  const cancel = document.createElement('button');
+  cancel.className = 'guide-close';
+  cancel.type = 'button';
+  cancel.setAttribute('aria-label', '收起提示');
+  cancel.textContent = '×';
+  cancel.onclick = closeGuide;
+  els.message.append(cancel);
+  $('hint-label').textContent = label;
+  $('btn-hint').title = stage < 3 ? label : '应用这一步（可以撤销）';
+  if (stage === 3 && viewport.zoom > 1) {
+    const { cols, rows } = view.size(session.puzzle);
+    viewport.center((target.x + target.w / 2) / cols, (target.y + target.h / 2) / rows);
+  }
+  draw();
+}
 
 $('btn-hint').addEventListener('click', () => {
   if (inputLocked()) {
     if (session && session.solved) setMessage('本题已经完成了');
     return;
   }
-  const res = session.hint();
-  afterAction(res ? `提示：${res.message || '已填入一步'}` : '没有可以提示的了');
+  if (!guidance) {
+    const step = guide(session.puzzle, session.state);
+    if (!step) return setMessage('当前没有可用的推理步骤，可以先检查盘面。');
+    guidance = { step, stage: 1 };
+    flash = null;
+    session.hintsUsed++;
+    save();
+    updateStatus();
+  } else if (guidance.stage === 3) {
+    const { step } = guidance;
+    if (session.apply(step.state)) afterAction(`4/4 · ${step.message}`);
+    return;
+  } else {
+    guidance.stage++;
+  }
+  showGuide();
 });
 
 $('btn-reveal').addEventListener('click', async () => {
@@ -529,18 +628,19 @@ $('btn-reveal').addEventListener('click', async () => {
 });
 
 async function loadCode(text) {
+  if (generating || !rules) return;
   const parsed = parseCode(text, meta.id);
   if (parsed.error) {
     setMessage(parsed.error, 'error');
     return;
   }
+  if (!(await confirmSwitch())) return;
   if (parsed.game !== meta.id) {
-    location.href = `play.html?game=${parsed.game}&code=${encodeURIComponent(text.trim())}`;
+    location.href = playLink(parsed.game, formatCode(parsed.game, parsed));
     return;
   }
-  if (!(await confirmDiscard())) return;
-  const { width, height, difficulty, seed } = parsed;
-  startNew({ width, height, difficulty, seed });
+  els.code.value = formatCode(meta.id, parsed);
+  startNew(parsed);
 }
 
 $('btn-load').addEventListener('click', () => loadCode(els.code.value));
@@ -559,12 +659,36 @@ $('btn-copy').addEventListener('click', async () => {
   }
 });
 
+$('btn-share').addEventListener('click', async () => {
+  if (!session) return;
+  const url = new URL(playLink(meta.id, session.puzzle.code), location.href).href;
+  try {
+    await navigator.clipboard.writeText(url);
+    setMessage('已复制分享链接，只包含题号，不包含作答进度。');
+  } catch {
+    const field = $('share-link');
+    field.hidden = false;
+    field.value = url;
+    field.select();
+    setMessage('请手动复制已选中的链接');
+  }
+});
+
 $('btn-rules').addEventListener('click', () => {
   const panel = els.rulesPanel;
   panel.open = true;
   panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   panel.querySelector('summary').focus({ preventScroll: true });
 });
+
+function updatePaper() {
+  const dark = $('opt-dark').checked && document.documentElement.dataset.theme === 'dark';
+  setPaper(dark);
+  els.wrap.classList.toggle('dark-paper', dark);
+  draw();
+}
+$('opt-dark').addEventListener('change', () => { savePrefs(); updatePaper(); });
+window.addEventListener('themechange', updatePaper);
 
 els.showErrors.addEventListener('change', () => {
   savePrefs();
@@ -581,7 +705,8 @@ setInterval(() => {
   lastTick = now;
   if (session && !generating && !session.solved && document.visibilityState === 'visible') {
     session.elapsedMs += delta;
-    updateStatus();
+    const timer = els.status.querySelector('.tonal');
+    if (timer) timer.lastChild.textContent = formatTime(session.elapsedMs);
   }
 }, 500);
 
@@ -619,14 +744,16 @@ function fillList(el, lines) {
 }
 
 async function init() {
+  updateUI();
   document.title = `${meta.name} ${meta.en}`;
   const en = document.createElement('span');
   en.className = 'app-bar-subtitle';
   en.textContent = meta.en;
   els.title.replaceChildren(meta.name, en);
-  [rules, view] = await Promise.all([
+  [rules, view, guide] = await Promise.all([
     loadGame(meta.id, 'index').then((m) => m.default),
     loadGame(meta.id, 'view').then((m) => m.default),
+    loadGame(meta.id, 'guide').then((m) => m.default),
   ]);
   fillList($('rules'), meta.rules);
   fillList($('controls'), view.controls || []);
@@ -634,28 +761,22 @@ async function init() {
   renderDifficulty('medium');
   els.size.value = `${meta.defaultSize[0]}x${meta.defaultSize[1]}`;
   loadPrefs();
+  updatePaper();
 
   const code = params.get('code');
-  const hasSave = load();
   if (code) {
     history.replaceState(null, '', `play.html?game=${meta.id}`);
     const parsed = parseCode(code, meta.id);
-    if (!parsed.error && parsed.game === meta.id && (!hasSave || code.trim() !== session.puzzle.code)) {
-      if (await confirmDiscard()) {
-        const { width, height, difficulty, seed } = parsed;
-        return startNew({ width, height, difficulty, seed });
-      }
-    }
+    if (!parsed.error && parsed.game === meta.id) return startNew(parsed);
+    if (load()) showRestored();
+    else updateUI();
+    setMessage(parsed.error || '题号与当前游戏不符，请检查后重新载入', 'error');
+    els.code.value = code;
+    return;
   }
-  if (hasSave) {
-    syncSelectors();
-    updateUI();
-    layout();
-    setMessage(session.solved ? '本题已完成，可以换题。' : '已恢复上次的进度');
-  } else {
-    const [width, height] = meta.defaultSize;
-    startNew({ width, height, difficulty: 'medium', seed: randomSeed() });
-  }
+  if (load()) return showRestored();
+  const [width, height] = meta.defaultSize;
+  startNew({ width, height, difficulty: 'medium', seed: randomSeed() });
 }
 
 if (meta) init();

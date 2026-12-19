@@ -29,26 +29,41 @@
     </header>
 
     <main class="home">
-      <section class="hero">
-        <div class="hero-top">
-          <span class="logo"><span class="icon" data-icon="grid"></span></span>
-          <h1>挑一道题，慢慢推</h1>
-        </div>
-        <p class="subtitle">九种经典 Nikoli 纸笔谜题，全部由程序随机生成，每道题都保证唯一解，并且只靠逻辑就能推出。</p>
+      <div class="welcome">
+        <section class="hero">
+          <div class="hero-top">
+            <span class="logo"><span class="icon" data-icon="grid"></span></span>
+            <h1>挑一道题，慢慢推</h1>
+          </div>
+          <p class="subtitle">九种纸笔谜题，随机生成，唯一解。卡住时可以逐步查看推理提示。</p>
 
-        <form class="code-entry" id="code-form" novalidate>
-          <label class="field" for="code">
-            <input id="code" name="code" class="code-input" spellcheck="false" autocomplete="off" placeholder="SD-9x9-M-123456" aria-describedby="code-error" />
-            <span class="field-label">直接输入题号</span>
-          </label>
-          <button class="btn filled" type="submit" id="btn-go">
-            <span class="icon" data-icon="play"></span>
-            开始
-          </button>
-          <span id="code-error" class="error-text" role="alert"></span>
-        </form>
-      </section>
+          <form class="code-entry" id="code-form" novalidate>
+            <label class="field" for="code">
+              <input id="code" name="code" class="code-input" spellcheck="false" autocomplete="off" placeholder="SD-9x9-M-123456" aria-describedby="code-error" />
+              <span class="field-label">直接输入题号</span>
+            </label>
+            <button class="btn filled" type="submit" id="btn-go">
+              <span class="icon" data-icon="play"></span>
+              开始
+            </button>
+            <span id="code-error" class="error-text" role="alert"></span>
+          </form>
+        </section>
 
+        <section class="daily" aria-labelledby="daily-title">
+          <div class="daily-heading"><h2 id="daily-title">每日挑战</h2><time id="today"></time></div>
+          <div id="challenge"></div>
+          <div class="daily-heading"><a id="daily-play" class="btn filled"></a><span id="streak"></span></div>
+        </section>
+      </div>
+
+      <div class="library">
+        <a class="btn tonal" id="resume" hidden></a>
+        <button class="btn text" id="history-btn" type="button" aria-expanded="false" aria-controls="history">最近游玩</button>
+        <button class="btn text" id="stats-btn" type="button" aria-expanded="false" aria-controls="stats">解题统计</button>
+      </div>
+      <section class="card library-panel" id="history" aria-label="最近游玩" hidden></section>
+      <section class="card library-panel" id="stats" aria-label="解题统计" hidden></section>
       <h2 class="section-title">全部谜题</h2>
       <div id="games" class="game-list"></div>
     </main>

@@ -101,7 +101,7 @@ function ruleLevels(model) {
 }
 
 /** 反复应用不超过 maxLevel 的规则直到无法推进。返回是否无矛盾。 */
-export function propagate(model, D, maxLevel, stats = null) {
+export function propagate(model, D, maxLevel, stats = null, onStep = null) {
   const levels = Math.min(maxLevel, ruleLevels(model));
   outer: while (!D.bad) {
     for (let lv = 1; lv <= levels; lv++) {
@@ -110,6 +110,7 @@ export function propagate(model, D, maxLevel, stats = null) {
         if (D.bad) break outer;
         if (changed) {
           if (stats) note(stats, lv);
+          if (onStep && onStep(rule.name)) return true;
           continue outer;
         }
       }
@@ -118,6 +119,7 @@ export function propagate(model, D, maxLevel, stats = null) {
       if (stats && stats.stall < 0) stats.stall = openCount(D);
       if (trial(model, D, stats)) {
         if (stats) note(stats, TRIAL_LEVEL);
+        if (onStep && onStep('trial')) return true;
         continue;
       }
     }
@@ -126,6 +128,26 @@ export function propagate(model, D, maxLevel, stats = null) {
   if (!D.bad && model.check && !model.check(D)) D.bad = true;
   if (!D.bad && D.allFixed() && !model.validate(D.values())) D.bad = true;
   return !D.bad;
+}
+
+/** 只用于渐进提示：从玩家的候选域开始，记录实际生效的规则，出现可操作的一步就停止。
+ * 不跟踪试探分支里的临时结论，不更改出题时的求解顺序或统计。
+ */
+export function nextDeduction(model, seed, choose = (D) => D.order[0]) {
+  const D = new Domains(model.domains());
+  seed(D);
+  if (D.bad) return null;
+  D.order = [];
+  const trace = [];
+  let result = null;
+  propagate(model, D, TRIAL_LEVEL, null, (rule) => {
+    if (trace.at(-1) !== rule) trace.push(rule);
+    const index = choose(D);
+    if (index === undefined || index < 0) return false;
+    result = { index, value: lowBit(D.dom[index]), rule, trace, domains: D.dom };
+    return true;
+  });
+  return result;
 }
 
 function note(stats, level) {

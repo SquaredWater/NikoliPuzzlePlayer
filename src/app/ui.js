@@ -75,6 +75,7 @@ export function currentTheme() {
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  window.dispatchEvent(new Event('themechange'));
   const next = theme === 'dark' ? 'light' : 'dark';
   for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
     btn.replaceChildren(icon(theme === 'dark' ? 'light' : 'dark'));

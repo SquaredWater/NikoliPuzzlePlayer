@@ -290,3 +290,31 @@ export function logicSolve(puzzle, maxLevel = 3) {
     solution,
   };
 }
+
+/** 复用出题时的候选消除规则；只推到第一个未放置且位置已确定的矩形。 */
+export function nextRectangle(puzzle, placed) {
+  const ctx = buildContext(puzzle);
+  const st = initState(ctx);
+  for (const rect of placed) {
+    const j = ctx.C.findIndex((c) => c.r === rect.r && c.c === rect.c && c.h === rect.h && c.w === rect.w);
+    if (j < 0) return null;
+    const { clue, cells } = ctx.C[j];
+    st.done[clue] = 1;
+    for (const k of ctx.clueCands[clue]) if (k !== j) kill(ctx, st, k);
+    killOthersAtCells(ctx, st, cells, clue);
+  }
+  let rule = 'single';
+  while (!st.bad) {
+    const i = st.aliveCount.findIndex((count, k) => !st.done[k] && count === 1);
+    if (i >= 0) {
+      const j = ctx.clueCands[i].find((k) => st.alive[k]);
+      return { i, rule, rect: pickRect(ctx.C[j]) };
+    }
+    if (ruleHiddenSingle(ctx, st)) rule = 'coverage';
+    else if (ruleIntersection(ctx, st)) rule = 'intersection';
+    else if (ruleCellOwner(ctx, st)) rule = 'owner';
+    else if (ruleTrial(ctx, st)) rule = 'trial';
+    else break;
+  }
+  return null;
+}

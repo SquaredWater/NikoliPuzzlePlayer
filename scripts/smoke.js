@@ -1,10 +1,10 @@
 // 浏览器冒烟测试（需要本地 Chrome，并先运行 node server.js 8765）：
 //   node scripts/smoke.js <游戏id> [题号]
 // Chrome 不在默认位置时，用环境变量 CHROME 指定可执行文件路径。
-// 依次：打开主页 → 打开游戏页 → 随机点击盘面 → 提示 ×5 → 检查 → 显示答案，
+// 依次：打开主页 → 打开游戏页 → 随机点击盘面 → 四级提示 → 检查 → 显示答案，
 // 每步截图到系统临时目录下的 nikoli-smoke/，并输出页面上的状态文字与 JS 异常。
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -28,13 +28,14 @@ const chrome = spawn(chromePath, [
   '--headless=new',
   `--remote-debugging-port=${debugPort}`,
   `--window-size=${width},${height}`,
-  `--user-data-dir=${join(outDir, `profile-${debugPort}`)}`,
+  `--user-data-dir=${mkdtempSync(join(outDir, 'profile-'))}`,
   'about:blank',
 ]);
 chrome.on('error', (err) => {
   console.error(`无法启动 Chrome（${chromePath}）：${err.message}\n请用环境变量 CHROME 指定 Chrome 路径。`);
   process.exit(1);
 });
+process.on('exit', () => chrome.kill());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let targets = [];
 for (let i = 0; i < 60 && !targets.length; i++) {
@@ -72,7 +73,8 @@ const send = (method, params = {}) =>
   });
 const evaluate = async (expression) => {
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  return r.result && r.result.result ? r.result.result.value : undefined;
+  if (r.error || r.result?.exceptionDetails) throw new Error(JSON.stringify(r.error || r.result.exceptionDetails));
+  return r.result.result.value;
 };
 const shot = async (name) => {
   const r = await send('Page.captureScreenshot');
@@ -109,8 +111,19 @@ const waitReady = async () => {
 
 await send('Runtime.enable');
 await send('Page.enable');
+if (game === 'all') {
+  const { regression } = await import('./regression.js');
+  try {
+    await regression({ port, send, evaluate, sleep, shot, click, text });
+    if (problems.length) throw new Error(problems.join('\n'));
+    console.log('浏览器回归测试全部通过');
+  } finally {
+    ws.close();
+    chrome.kill();
+  }
+  process.exit(0);
+}
 await emulate();
-await evaluate(`localStorage.clear()`);
 
 await send('Page.navigate', { url: `http://localhost:${port}/index.html` });
 await sleep(800);
@@ -120,7 +133,6 @@ await shot('home');
 const url = `http://localhost:${port}/play.html?game=${game}${code ? `&code=${encodeURIComponent(code)}` : ''}`;
 await send('Page.navigate', { url });
 await sleep(500);
-await evaluate(`localStorage.removeItem('nikoli.save.${game}')`);
 await waitReady();
 console.log('状态:', await text('status'), '|', await evaluate(`document.getElementById('code').value`));
 await shot('empty');
@@ -150,7 +162,13 @@ await click('btn-undo');
 await click('btn-redo');
 
 await click('btn-reset');
-for (let i = 0; i < 5; i++) await click('btn-hint');
+for (let i = 0; i < 4; i++) {
+  await click('btn-hint');
+  if (i < 3) {
+    if (!(await evaluate(`getComputedStyle(document.getElementById('message')).visibility === 'visible'`))) problems.push('提示不可见');
+    await shot(`guide-${i + 1}`);
+  }
+}
 console.log('提示后:', await text('status'), '|', await text('message'));
 await click('btn-check');
 await sleep(50);

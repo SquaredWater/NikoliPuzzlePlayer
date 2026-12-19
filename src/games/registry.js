@@ -35,7 +35,7 @@ export const GAMES = [
     prefix: 'SK',
     name: '数方',
     en: 'Shikaku',
-    intro: '把盘面切成矩形，每块恰含一个数字且面积相等。',
+    intro: '每个矩形只含一个数字，面积等于该数字。',
     rules: ['把盘面分割成若干矩形。', '每个矩形恰好包含一个数字，且面积等于该数字。'],
     sizes: [[5, 5], [7, 7], [10, 10], [12, 12], [15, 15], [20, 20], [15, 10]],
     defaultSize: [10, 10],
@@ -155,6 +155,7 @@ export function formatCode(gameId, { width, height, difficulty, seed }) {
 export function parseCode(text, defaultGame = null) {
   const m = /^\s*(?:([A-Za-z]{2})\s*-\s*)?(\d+)\s*[x×*]\s*(\d+)\s*-\s*([EMHX])\s*-\s*(\d+)\s*$/i.exec(text || '');
   if (!m) return { error: '题号格式不正确，应类似 SD-9x9-M-123456' };
+  if (!m[1] && !defaultGame) return { error: '请在题号前加上游戏前缀，例如 SD-9x9-M-123456' };
   const game = m[1] ? GAMES.find((g) => g.prefix === m[1].toUpperCase()) : getGame(defaultGame);
   if (!game) return { error: `未知的游戏前缀：${m[1]}` };
   const width = Number(m[2]);

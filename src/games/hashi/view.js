@@ -83,7 +83,7 @@ export default {
     const occupied = new Set(islands.map((s) => s.r * W + s.c));
     for (let r = 0; r < H; r++) {
       for (let c = 0; c < W; c++) {
-        if (!occupied.has(r * W + c)) drawDot(ctx, (c + 0.5) * u, (r + 0.5) * u, Math.max(1, u * 0.035), '#ccc');
+        if (!occupied.has(r * W + c)) drawDot(ctx, (c + 0.5) * u, (r + 0.5) * u, Math.max(1, u * 0.035), COLORS.grid);
       }
     }
     drawOuterBorder(ctx, W, H, u);
@@ -109,7 +109,7 @@ export default {
       const cx = (s.c + 0.5) * u;
       const cy = (s.r + 0.5) * u;
       const err = bad.islands.has(i);
-      const fill = err ? COLORS.errorFill : sums[i] === s.n ? '#cdeccd' : COLORS.paper;
+      const fill = err ? COLORS.errorFill : sums[i] === s.n ? COLORS.satisfied : COLORS.paper;
       const stroke = err ? COLORS.error : i === start ? COLORS.accent : COLORS.ink;
       drawCircle(ctx, cx, cy, u * RADIUS, { fill, stroke, width: i === start || err ? 2.5 : 1.5 });
       drawText(ctx, s.n, cx, cy, u * 0.46, err ? COLORS.error : COLORS.ink);
@@ -130,10 +130,10 @@ export default {
           return;
         }
         const l = linkAt(puzzle, api.state(), p);
-        if (l >= 0) cycle(api, l, delta);
+        if (l >= 0) ui.drag = { island: -1, link: l, delta };
       },
       move(p) {
-        if (!ui.drag) return;
+        if (!ui.drag || ui.drag.island < 0) return;
         const s = api.puzzle().islands[ui.drag.island];
         const dx = p.x - s.c - 0.5;
         const dy = p.y - s.r - 0.5;

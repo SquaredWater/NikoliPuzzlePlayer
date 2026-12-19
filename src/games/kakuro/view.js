@@ -2,7 +2,6 @@ import { conflicts, isWhite, setDigit, structOf, toggleNote } from './index.js';
 import { cellAt, drawGrid, drawOuterBorder, drawText, strokeCell, COLORS } from '../../app/draw.js';
 import { digitFromKey, drawNotes } from '../../app/digits.js';
 
-const BLACK = '#3a3a3a';
 const CLUE = '#fff';
 const CLUE_ERROR = '#ff7b7b';
 const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
@@ -72,7 +71,7 @@ export default {
         else if (state.notes[i]) drawNotes(ctx, state.notes[i], x, y, u, 9);
         continue;
       }
-      ctx.fillStyle = BLACK;
+      ctx.fillStyle = COLORS.wall;
       ctx.fillRect(x, y, u, u);
       if (!across[i] && !down[i]) continue;
       ctx.strokeStyle = '#999';

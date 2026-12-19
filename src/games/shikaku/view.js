@@ -8,7 +8,7 @@ function rectPx(rect, u) {
 
 function clueColor(clue) {
   // 避开红色色相，以免与“不合规”的红色混淆
-  return `hsl(${30 + ((clue * 137.508) % 300)}, 65%, 84%)`;
+  return `hsl(${30 + ((clue * 137.508) % 300)}, ${COLORS.dark ? "38%, 30%" : "65%, 84%"})`;
 }
 
 export default {
@@ -29,7 +29,7 @@ export default {
     for (const rect of state.rects) {
       const status = rectStatus(puzzle, rect);
       if (!status.ok && showErrors) ctx.fillStyle = COLORS.errorFill;
-      else ctx.fillStyle = status.clue >= 0 ? clueColor(status.clue) : '#ddd';
+      else ctx.fillStyle = status.clue >= 0 ? clueColor(status.clue) : COLORS.subtle;
       ctx.fillRect(...rectPx(rect, u));
     }
 
@@ -39,7 +39,7 @@ export default {
     state.rects.forEach((rect, i) => {
       const [x, y, w, h] = rectPx(rect, u);
       const bad = wrongSet.has(i);
-      ctx.strokeStyle = bad ? COLORS.error : '#333';
+      ctx.strokeStyle = bad ? COLORS.error : COLORS.border;
       ctx.lineWidth = bad ? 4 : 2.5;
       ctx.setLineDash(rect.hint && !bad ? [6, 3] : []);
       ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
@@ -70,7 +70,7 @@ export default {
       const ly = y > th ? y - th / 2 - 2 : y + h + th / 2 + 2;
       ctx.fillStyle = COLORS.accent;
       ctx.fillRect(lx - tw / 2, ly - th / 2, tw, th);
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = COLORS.paper;
       ctx.fillText(label, lx, ly + 1);
     }
   },

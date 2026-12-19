@@ -1,11 +1,12 @@
 # 新增谜题类型开发指南
 
-每种谜题放在 `src/games/<id>/` 下，至少包含两个文件：
+每种谜题放在 `src/games/<id>/` 下，至少包含三个文件：
 
 - `index.js`：规则模块，**与平台无关**（Node 与浏览器 Worker 都会加载，不能访问 DOM）
 - `view.js`：浏览器端的绘制与输入
+- `guide.js`：根据当前盘面推理下一步（不能访问 DOM）
 
-游戏元数据（名称、规则说明、尺寸预设、题号前缀）登记在 `src/games/registry.js`。
+游戏元数据（名称、规则说明、尺寸预设、题号前缀）登记在 `src/games/registry.js`。在 `src/app/previews.js` 补上首页的静态预览；有右键辅助操作的游戏还要在 `src/app/play.js` 的 `modes` 里提供触屏入口。
 参考实现：`src/games/sudoku/`（使用通用推理引擎）。
 
 ## 1. 规则模块 `index.js`
@@ -102,14 +103,26 @@ export default {
 - `p = { x, y }` 是以“格”为单位的坐标；`ev = { button(0 左 / 2 右), shiftKey, ctrlKey, pointerType }`。
   键盘：`ev = { key, code, shiftKey, fromPad }`，处理了返回 `true`。
 - `api`：`puzzle()`、`state()`、`apply(newState, message?)`（提交新状态，返回是否变化）、`redraw()`、`message(text, kind?)`。
-- 交互的临时状态（选中格、拖动中等）放在 `ui` 里，由 `draw` 读取。
+- 交互的临时状态（选中格、拖动中等）放在 `ui` 里，由 `draw` 读取。触屏手势可能从单指变成双指，尽量在 `up` 才提交，`cancel` 只清除预览。
 - 共用工具：`src/app/draw.js`（网格、文字、圆、叉、最近格线边等；颜色请用其中的 `COLORS`，与界面主题一致）、`src/app/digits.js`（数字键、笔记）。
 - 盘面的格子大小由 `src/app/play.js` 的 `layout()` 按屏幕决定（手机竖屏占满屏宽，横屏时按键移到盘面右侧），
-  `draw` 和输入都只用“格”为单位，不要假设 `unit` 的具体数值；手机上一格可能只有 16–20 像素，点击判定要留足余量。
+  `draw` 和输入都只用“格”为单位，不要假设 `unit` 的具体数值；大盘面初始可能每格不足 16 像素，用户可以放大到 4 倍，点击判定要留足余量。
 
-## 3. 测试
+## 3. 渐进提示 `guide.js`
+
+浏览器按需加载默认导出的 `guide(puzzle, state)`。返回 `null` 表示没有可用步骤，否则返回以下字段（可复用 `src/games/guide.js` 中的 `plan` 等辅助函数）：
+
+- `focus`：第一步的观察方向；`reason`：第二步说明当前适用的推理依据，不直接代填。
+- `target`：第三步的橙框位置 `{ x, y, w, h, label, line? }`，坐标以 `view.size()` 的格子为单位。线段设置 `line: true`，记得包含视图留白。数方只标数字，不提前画出矩形。
+- `state`：第四步才交给 `Session.apply` 的新盘面；`message` 描述这一步做了什么。`rule` 为推理规则名，纠错时为 `correction`。
+
+不要改动传入的盘面或依赖 `puzzle.order`。先检查作答和确定性标记，出错时只提出一处纠正。正常步骤用 `nextDeduction(model, seed, choose?)` 从当前约束传播，取得首次可操作的推理及其规则名。规则函数要保留名称，不要对发布文件做函数名混淆。独立求解器可参考数方的 `nextRectangle`。旧的 `rules.hint()` 是单步 API，不负责浏览器的四级交互。
+
+## 4. 测试
 
 - `node --test`：`test/games.test.js` 会自动对每个已实现的游戏检查：可复现、唯一解、答案判定、提示走完全程、撤销/重做等。
   只测一个游戏：PowerShell 下 `$env:GAME='sudoku'; node --test test/games.test.js`。
+- `node --test test/guides.test.js` 检查提示预览不改盘、推理步骤可撤销且可走到完成。设置 `GUIDE_MATRIX=1` 可覆盖全部预设尺寸和四档难度（每组一颗固定种子）。
+- `npm run test:browser` 检查浏览器实际交互（同样需先启动 8765 端口的服务）。
 - `node scripts/bench.js <id> [数量]`：各尺寸/难度的生成耗时与难度分布。
 - `node scripts/smoke.js <id>`：浏览器冒烟测试（需先 `node server.js 8765`），截图在系统临时目录下的 `nikoli-smoke/`；Chrome 不在默认位置时用环境变量 `CHROME` 指定路径。

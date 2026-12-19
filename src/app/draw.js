@@ -1,7 +1,8 @@
 // 各游戏 view 共用的绘制与坐标工具。坐标约定：p = { x, y }，单位为“格”，原点为盘面左上角。
-// 色板与界面（style.css）的主色保持一致，盘面本身是浅色纸面，深色主题下由 CSS 略微压暗。
+// 使用 ES 模块的实时绑定切换纸面，数字、线条和提示也随主题更新。
 
-export const COLORS = {
+const light = {
+  dark: false, notes: '#666', subtle: '#ddd', wall: '#303136', lit: '#fff1a8', satisfied: '#cdeccd',
   paper: '#ffffff',
   ink: '#1a1b21',
   grid: '#c5c6d0',
@@ -21,6 +22,20 @@ export const COLORS = {
   preview: 'rgba(71, 93, 146, 0.3)',
   errorPreview: 'rgba(186, 26, 26, 0.3)',
 };
+
+const dark = {
+  dark: true, notes: '#c0c9dc', subtle: '#4b5263', wall: '#090c13', lit: '#675325', satisfied: '#29543d',
+  paper: '#252936', ink: '#eef1fb', grid: '#51596c', border: '#a5afc5', accent: '#acc6ff',
+  given: '#f5f6fd', entry: '#8eb6ff', error: '#ff9187', errorFill: '#6f323a', shade: '#080a10',
+  mark: '#adb8cf', hint: '#8bdfae', select: 'rgba(149,185,255,.34)', same: 'rgba(149,185,255,.11)',
+  sameDigit: 'rgba(149,185,255,.28)', errorSoft: 'rgba(255,98,92,.28)',
+  preview: 'rgba(142,182,255,.4)', errorPreview: 'rgba(255,145,135,.35)',
+};
+
+export let COLORS = light;
+export function setPaper(isDark) {
+  COLORS = isDark ? dark : light;
+}
 
 /** 坐标所在的格子；clamp 为真时夹到盘面内，否则越界返回 null。 */
 export function cellAt(p, width, height, clamp = false) {
@@ -126,4 +141,22 @@ export function strokeCell(ctx, r, c, u, color = COLORS.error, width = 3) {
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.strokeRect(c * u + width / 2, r * u + width / 2, u - width, u - width);
+}
+
+/** 只做定位，不提前画出答案。线段描空心轮廓，数方只框数字所在格。 */
+export function drawGuide(ctx, target, unit) {
+  const { x, y, w, h, line } = target;
+  const pad = line ? unit * 0.14 : -Math.min(2, unit * 0.08);
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x * unit - pad, y * unit - pad, w * unit + 2 * pad, h * unit + 2 * pad, Math.max(2, unit * 0.1));
+  ctx.fillStyle = 'rgba(255, 178, 38, .18)';
+  ctx.fill();
+  ctx.strokeStyle = COLORS.paper;
+  ctx.lineWidth = Math.max(3, unit * 0.12);
+  ctx.stroke();
+  ctx.strokeStyle = COLORS.dark ? '#ffcf68' : '#b95700';
+  ctx.lineWidth = Math.max(1.8, unit * 0.075);
+  ctx.stroke();
+  ctx.restore();
 }

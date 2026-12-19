@@ -1,13 +1,11 @@
 import { clueErrors, lampConflicts, lightMap, setCells } from './index.js';
 import { cellAt, drawCircle, drawDot, drawGrid, drawOuterBorder, drawText, strokeCell, COLORS } from '../../app/draw.js';
 
-const LIT = '#fff1a8';
-const WALL = '#2a2a2a';
 const WALL_BAD = '#c62828';
 const BULB = '#ffc61a';
 const BULB_EDGE = '#8a6a00';
 
-/** 拖动中尚未提交的标点也画出来。 */
+/** 抬起时才提交，双指缩放可以取消预览。 */
 function shownCells(state, ui) {
   if (!ui.drag) return state.b;
   const b = state.b.slice();
@@ -19,7 +17,7 @@ export default {
   controls: [
     '左键单击白格放置 / 移除灯泡。',
     '右键单击（或按住 Shift 单击）标记点，表示此处没有灯泡；按住右键拖动可连续标点或擦除点。',
-    '被灯泡照亮的格子显示为淡黄色。',
+    '被灯泡照亮的格子显示为金黄色。',
   ],
 
   size(puzzle) {
@@ -38,8 +36,8 @@ export default {
     for (let i = 0; i < W * H; i++) {
       const x = (i % W) * u;
       const y = Math.floor(i / W) * u;
-      if (grid[i] >= 0) ctx.fillStyle = badClues.has(i) ? WALL_BAD : WALL;
-      else if (lit[i]) ctx.fillStyle = LIT;
+      if (grid[i] >= 0) ctx.fillStyle = badClues.has(i) ? WALL_BAD : COLORS.wall;
+      else if (lit[i]) ctx.fillStyle = COLORS.lit;
       else continue;
       ctx.fillRect(x, y, u, u);
     }
@@ -91,10 +89,11 @@ export default {
           api.redraw();
           return;
         }
-        api.apply(setCells(api.puzzle(), api.state(), [i], b[i] === 1 ? 0 : 1));
+        ui.drag = { value: b[i] === 1 ? 0 : 1, cells: [i], lamp: true };
+        api.redraw();
       },
       move(p) {
-        if (!ui.drag) return;
+        if (!ui.drag || ui.drag.lamp) return;
         const i = whiteAt(p);
         if (i < 0 || i === ui.drag.last) return;
         // 指针移动较快时补上同一行 / 列中跳过的格子

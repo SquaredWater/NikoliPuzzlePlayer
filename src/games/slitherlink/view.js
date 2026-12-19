@@ -48,7 +48,7 @@ export default {
     ctx.fillStyle = COLORS.paper;
     ctx.fillRect(0, 0, (W + M * 2) * u, (H + M * 2) * u);
     ctx.translate(M * u, M * u);
-    drawGrid(ctx, W, H, u, { color: '#dcdcdc', dash: [2, 4] });
+    drawGrid(ctx, W, H, u, { color: COLORS.subtle, dash: [2, 4] });
 
     const bad = showErrors ? violations(puzzle, e) : null;
     for (let i = 0; i < G.N; i++) {
@@ -99,12 +99,15 @@ export default {
         const puzzle = api.puzzle();
         const g = toGrid(p);
         const edge = nearestGridEdge(g, puzzle.width, puzzle.height);
-        if (!edge) return;
-        const i = edgeIndex(puzzle, edge);
+        const vertex = vertexNear(puzzle, g);
+        if (!edge && !vertex) return;
         const e = api.state().e.slice();
         const mark = ev.button === 2 ? 2 : 1;
-        e[i] = e[i] === mark ? 0 : mark;
-        ui.drag = { e, value: e[i], vertex: vertexNear(puzzle, g) };
+        const tap = edge ? edgeIndex(puzzle, edge) : -1;
+        // 在顶点处先不猜方向，第一段实际经过的边决定整次拖动是画还是擦。
+        const value = vertex ? null : e[tap] === mark ? 0 : mark;
+        if (!vertex) e[tap] = value;
+        ui.drag = { e, value, vertex, mark, tap };
         api.redraw();
       },
       // 拖动：从一个顶点移到同行/同列的另一个顶点时，把途经的边都设为同一状态
@@ -114,9 +117,13 @@ export default {
         const v = vertexNear(puzzle, toGrid(p));
         if (!v) return;
         const from = ui.drag.vertex;
-        ui.drag.vertex = v;
-        if (!from || (from.r === v.r && from.c === v.c)) return;
+        if (!from) {
+          ui.drag.vertex = v;
+          return;
+        }
+        if (from.r === v.r && from.c === v.c) return;
         if (from.r !== v.r && from.c !== v.c) return;
+        ui.drag.vertex = v;
         const G = geometry(puzzle.width, puzzle.height);
         const steps = Math.abs(v.r - from.r) + Math.abs(v.c - from.c);
         const dr = Math.sign(v.r - from.r);
@@ -127,13 +134,16 @@ export default {
           let i;
           if (dr === 0) i = G.hEdge(r, dc > 0 ? c : c - 1);
           else i = G.vEdge(dr > 0 ? r : r - 1, c);
+          if (ui.drag.value === null) ui.drag.value = ui.drag.e[i] === ui.drag.mark ? 0 : ui.drag.mark;
           ui.drag.e[i] = ui.drag.value;
         }
         api.redraw();
       },
-      up() {
+      up(p) {
         if (!ui.drag) return;
-        const e = ui.drag.e;
+        if (p) this.move(p);
+        const { e, value, tap, mark } = ui.drag;
+        if (value === null && tap >= 0) e[tap] = e[tap] === mark ? 0 : mark;
         ui.drag = null;
         api.apply({ e });
         api.redraw();

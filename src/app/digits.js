@@ -1,3 +1,5 @@
+import { COLORS } from './draw.js';
+
 // 填数类游戏（数独、数和）共用的输入与绘制工具。
 
 /** 按键对应的数字：1..max 返回数字，清除键返回 0，其他返回 null。兼容 Shift+数字。 */
@@ -21,7 +23,7 @@ export function moveSelection(sel, key, width, height) {
 }
 
 /** 在格子 (x, y) 内画笔记数字，按 3 列排布。 */
-export function drawNotes(ctx, mask, x, y, u, max, color = '#666') {
+export function drawNotes(ctx, mask, x, y, u, max, color = COLORS.notes) {
   if (!mask) return;
   const cols = max <= 4 ? 2 : 3;
   const rows = Math.ceil(max / cols);

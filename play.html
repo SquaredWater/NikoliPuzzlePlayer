@@ -33,6 +33,7 @@
 
     <main class="play-layout">
       <section class="board-pane" id="board-pane">
+        <p id="save-warning" class="error-text" role="alert" hidden>无法保存进度，请检查浏览器的存储权限或可用空间。</p>
         <div id="status" class="status-bar"></div>
 
         <div id="board-wrap" class="board-card">
@@ -42,6 +43,15 @@
 
         <div id="board-tools" class="board-tools">
           <div id="message" class="empty" role="status" aria-live="polite"></div>
+          <div class="board-options">
+            <div id="modes" role="group" aria-label="落笔模式" hidden></div>
+            <div class="zoom-strip" role="group" aria-label="盘面缩放">
+              <button id="zoom-out" type="button" aria-label="缩小">−</button>
+              <button id="zoom-fit" type="button" aria-label="适应屏幕" title="适应屏幕">适应</button>
+              <button id="zoom-in" type="button" aria-label="放大">＋</button>
+              <button id="pan" type="button" aria-pressed="false" title="放大后可拖动盘面">移动</button>
+            </div>
+          </div>
           <div id="pad" class="pad"></div>
 
           <div class="action-bar" role="toolbar" aria-label="操作">
@@ -52,8 +62,8 @@
               <span class="icon" data-icon="redo"></span>重做
             </button>
             <span class="action-divider" aria-hidden="true"></span>
-            <button class="action" type="button" id="btn-hint" title="填入下一步">
-              <span class="icon" data-icon="bulb"></span>提示
+            <button class="action" type="button" id="btn-hint" title="先给思路，不直接填入">
+              <span class="icon" data-icon="bulb"></span><span id="hint-label">提示</span>
             </button>
             <button class="action" type="button" id="btn-check" title="标出与答案不符之处">
               <span class="icon" data-icon="checkAll"></span>检查
@@ -99,10 +109,14 @@
             </label>
             <p class="supporting field-help">相同题号总是生成同一道题，可以发给别人一起玩。</p>
           </div>
-          <button class="btn tonal" type="button" id="btn-load">
-            <span class="icon" data-icon="play"></span>
-            载入题号
-          </button>
+          <div class="code-actions">
+            <button class="btn tonal" type="button" id="btn-load">
+              <span class="icon" data-icon="play"></span>
+              载入题号
+            </button>
+            <button class="btn outlined" type="button" id="btn-share">复制链接</button>
+          </div>
+          <input aria-label="手动复制分享链接" id="share-link" readonly hidden />
         </section>
 
         <section class="card card-wide">
@@ -112,6 +126,13 @@
               <span class="supporting">实时把违反规则的地方标红</span>
             </span>
             <input type="checkbox" class="switch" id="opt-errors" role="switch" checked />
+          </label>
+          <label class="switch-row">
+            <span class="switch-text">
+              <span class="switch-title">深色主题使用深色盘面</span>
+              <span class="supporting">关闭后保留浅色纸面</span>
+            </span>
+            <input type="checkbox" class="switch" id="opt-dark" role="switch" checked />
           </label>
         </section>
 
@@ -123,6 +144,8 @@
             <h3>操作</h3>
             <ul id="controls"></ul>
             <ul>
+              <li>提示依次给出思路、理由和位置，只有第四次点击才代填。每组计一次，按 Esc 或点 × 可收起。</li>
+              <li>双指缩放或平移。放大后也可以打开“移动”来拖动盘面，点百分比恢复全图。</li>
               <li>Ctrl+Z 撤销，Ctrl+Y / Ctrl+Shift+Z 重做。</li>
               <li>进度自动保存在本机浏览器。</li>
             </ul>

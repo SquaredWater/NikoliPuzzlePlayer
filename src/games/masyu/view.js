@@ -40,8 +40,8 @@ export default {
     ctx.fillStyle = COLORS.errorFill;
     for (const i of bad.cells) ctx.fillRect((i % W) * u, Math.floor(i / W) * u, u, u);
 
-    drawGrid(ctx, W, H, u, { color: '#ddd' });
-    drawOuterBorder(ctx, W, H, u, '#999');
+    drawGrid(ctx, W, H, u, { color: COLORS.subtle });
+    drawOuterBorder(ctx, W, H, u, COLORS.border);
 
     const center = (i) => [(i % W) * u + u / 2, Math.floor(i / W) * u + u / 2];
     const wrongSet = new Set(wrong || []);
@@ -67,14 +67,14 @@ export default {
     for (let i = 0; i < W * H; i++) {
       if (!pearls[i]) continue;
       const [x, y] = center(i);
-      if (pearls[i] === WHITE) drawCircle(ctx, x, y, radius, { fill: '#fff', stroke: COLORS.ink, width: stroke });
-      else if (pearls[i] === BLACK) drawCircle(ctx, x, y, radius, { fill: COLORS.ink, stroke: COLORS.ink, width: stroke });
+      if (pearls[i] === WHITE) drawCircle(ctx, x, y, radius, { fill: '#fff', stroke: COLORS.dark ? '#b3c4da' : COLORS.ink, width: stroke });
+      else if (pearls[i] === BLACK) drawCircle(ctx, x, y, radius, { fill: '#11131a', stroke: COLORS.ink, width: stroke });
       if (bad.cells.has(i)) drawCircle(ctx, x, y, radius + stroke * 1.5, { stroke: COLORS.error, width: stroke * 1.5 });
     }
   },
 
   createInput(api) {
-    // drag：{ cell 当前所在格, mode 1 画线 / 0 擦线 / null 尚未移动, state 拖动中的盘面 }
+    // drag：{ cell 当前所在格, mode 1 画线 / 0 擦线 / 2 标叉 / null 尚未移动, state 拖动中的盘面 }
     const ui = { drag: null };
     return {
       ui,
@@ -84,7 +84,8 @@ export default {
           const e = edgeNear(puzzle, p);
           if (e < 0) return;
           const state = api.state();
-          api.apply(setEdge(state, e, state.e[e] === 2 ? 0 : 2));
+          ui.drag = { mode: 2, state: setEdge(state, e, state.e[e] === 2 ? 0 : 2) };
+          api.redraw();
           return;
         }
         const cell = cellAt(p, puzzle.width, puzzle.height);
@@ -92,7 +93,7 @@ export default {
       },
       move(p) {
         const drag = ui.drag;
-        if (!drag) return;
+        if (!drag || drag.mode === 2) return;
         const puzzle = api.puzzle();
         const W = puzzle.width;
         const cell = cellAt(p, W, puzzle.height, true);
